@@ -1,8 +1,21 @@
-from flask import Blueprint, send_from_directory, current_app, request, redirect, url_for, make_response
+from flask import Blueprint, send_from_directory, current_app, request, redirect, url_for, make_response, session
+from functools import wraps
 import os
 import mimetypes
 import re
+from config import ADMIN_USERNAME, ADMIN_PASSWORD
 from services.v1.media.feedback.feedback import get_feedback_path
+
+
+def login_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if not ADMIN_USERNAME or not ADMIN_PASSWORD:
+            return f(*args, **kwargs)
+        if not session.get('logged_in'):
+            return redirect(url_for('v1_media_feedback.login_page'))
+        return f(*args, **kwargs)
+    return decorated
 
 # Ensure correct MIME types for Next.js assets
 mimetypes.add_type('application/javascript', '.js')
@@ -34,7 +47,65 @@ def create_root_next_routes(app):
         """Redirect logo requests to our namespaced route"""
         return redirect(f'{BASE_PATH}/logo.png')
 
+@v1_media_feedback_bp.route('/login', methods=['GET', 'POST'])
+def login_page():
+    if not ADMIN_USERNAME or not ADMIN_PASSWORD:
+        return redirect(url_for('v1_media_feedback.serve_feedback_page'))
+    if session.get('logged_in'):
+        return redirect(url_for('v1_media_feedback.serve_feedback_page'))
+
+    error = None
+    if request.method == 'POST':
+        username = request.form.get('username', '')
+        password = request.form.get('password', '')
+        if username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
+            session['logged_in'] = True
+            return redirect(url_for('v1_media_feedback.serve_feedback_page'))
+        error = 'Ungültige Anmeldedaten.'
+
+    html = f'''<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Login</title>
+<style>
+*{{margin:0;padding:0;box-sizing:border-box}}
+body{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh}}
+.card{{background:#1e293b;border-radius:12px;padding:2.5rem;width:100%;max-width:400px;box-shadow:0 25px 50px rgba(0,0,0,.25)}}
+h1{{font-size:1.5rem;margin-bottom:1.5rem;text-align:center;color:#f8fafc}}
+.field{{margin-bottom:1rem}}
+label{{display:block;margin-bottom:.4rem;font-size:.875rem;color:#94a3b8}}
+input{{width:100%;padding:.75rem 1rem;border:1px solid #334155;border-radius:8px;background:#0f172a;color:#f8fafc;font-size:1rem;outline:none;transition:border-color .2s}}
+input:focus{{border-color:#3b82f6}}
+button{{width:100%;padding:.75rem;border:none;border-radius:8px;background:#3b82f6;color:#fff;font-size:1rem;font-weight:600;cursor:pointer;transition:background .2s}}
+button:hover{{background:#2563eb}}
+.error{{background:#7f1d1d;color:#fca5a5;padding:.75rem;border-radius:8px;margin-bottom:1rem;font-size:.875rem;text-align:center}}
+</style>
+</head>
+<body>
+<div class="card">
+<h1>Login</h1>
+{'<div class="error">' + error + '</div>' if error else ''}
+<form method="POST">
+<div class="field"><label for="username">Benutzername</label><input type="text" id="username" name="username" required autofocus></div>
+<div class="field"><label for="password">Passwort</label><input type="password" id="password" name="password" required></div>
+<button type="submit">Anmelden</button>
+</form>
+</div>
+</body>
+</html>'''
+    return make_response(html)
+
+
+@v1_media_feedback_bp.route('/logout', methods=['GET'])
+def logout_page():
+    session.pop('logged_in', None)
+    return redirect(url_for('v1_media_feedback.login_page'))
+
+
 @v1_media_feedback_bp.route('', methods=['GET'])
+@login_required
 def serve_feedback_page():
     """
     Serve the feedback HTML page with path corrections
@@ -64,6 +135,7 @@ def serve_feedback_page():
         return str(e), 'serve_feedback_page', 500
 
 @v1_media_feedback_bp.route('/_next/<path:path>', methods=['GET'])
+@login_required
 def serve_next_static(path):
     """
     Serve Next.js static files from _next directory
@@ -128,6 +200,7 @@ def serve_next_static(path):
         return str(e), 'serve_next_static', 500
 
 @v1_media_feedback_bp.route('/<path:filename>', methods=['GET'])
+@login_required
 def serve_feedback_static(filename):
     """
     Serve static files for the feedback page (CSS, JS, images, etc.)

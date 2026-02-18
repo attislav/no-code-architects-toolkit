@@ -33,6 +33,9 @@ MAX_QUEUE_LENGTH = int(os.environ.get('MAX_QUEUE_LENGTH', 0))
 def create_app():
     app = Flask(__name__)
 
+    from config import SECRET_KEY
+    app.secret_key = SECRET_KEY
+
     # Create a queue to hold tasks
     task_queue = Queue()
     queue_id = id(task_queue)  # Generate a single queue_id for this worker
